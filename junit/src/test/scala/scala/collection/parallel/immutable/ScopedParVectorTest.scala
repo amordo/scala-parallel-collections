@@ -75,4 +75,38 @@ class ScopedParVectorTest {
       ScopedParVector.empty[Int](captured)
     }
   }
+
+  @Test
+  def workerScopeClosesBeforeOwnerScope(): Unit = {
+    var ownerScoped: ScopedParVector[Int] = null
+    var workerScoped: ScopedParVector[Int] = null
+
+    ScopeHandle.withScope { owner =>
+      ownerScoped = ScopedParVector.fromVector(owner, Vector(1, 2, 3))
+
+      ScopeHandle.withWorkerScope(owner) { worker =>
+        workerScoped = ScopedParVector.fromVector(worker, Vector(4, 5))
+        assertTrue(workerScoped.isScopeOpen)
+        assertTrue(ownerScoped.isScopeOpen)
+        assertEquals(2, workerScoped.length)
+        assertEquals(3, ownerScoped.length)
+      }
+
+      assertFalse(workerScoped.isScopeOpen)
+      assertThrows[IllegalStateException](_ => true)(workerScoped.length)
+      assertTrue(ownerScoped.isScopeOpen)
+      assertEquals(3, ownerScoped.length)
+    }
+
+    assertFalse(ownerScoped.isScopeOpen)
+  }
+
+  @Test
+  def workerScopeTracksOwnership(): Unit = {
+    ScopeHandle.withScope { owner =>
+      ScopeHandle.withWorkerScope(owner) { worker =>
+        assertTrue(ScopeHandle.isWorkerOf(worker, owner))
+      }
+    }
+  }
 }
