@@ -16,9 +16,22 @@ import org.junit.Assert._
 import org.junit.Test
 
 import scala.collection.parallel.TestSupport.assertThrows
+import scala.collection.parallel.ScopeHandle
 import scala.collection.parallel.ZoneScopeHandle
+import scala.scalanative.unsafe.Zone
 
 class ZoneScopedParVectorTest {
+
+  @Test
+  def minimalZoneAcquireConstruction(): Unit = {
+    Zone.acquire { implicit z =>
+      ScopeHandle.withScope { scope =>
+        val zs = new ZoneScopeHandle(scope, z)
+        val zv = ZoneScopedParVector.fromSeq(zs, Seq(1, 2, 3, 4, 5))
+        assertEquals(List(1, 2, 3, 4, 5), zv.iterator.toList)
+      }
+    }
+  }
 
   @Test
   def zoneScopedParVectorIsUsableWhileScopeIsOpen(): Unit = {
