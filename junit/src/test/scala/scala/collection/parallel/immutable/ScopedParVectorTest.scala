@@ -109,4 +109,33 @@ class ScopedParVectorTest {
       }
     }
   }
+
+  @Test
+  def splitterSplitPreservesOrderAndCoverage(): Unit = {
+    ScopeHandle.withScope { scope =>
+      val scoped = ScopedParVector.fromVector(scope, Vector(1, 2, 3, 4, 5, 6, 7, 8))
+
+      val parts = scoped.splitter.split
+      val flattened = parts.iterator.flatMap(_.toList).toList
+
+      assertEquals(List(1, 2, 3, 4, 5, 6, 7, 8), flattened)
+      assertTrue(parts.nonEmpty)
+    }
+  }
+
+  @Test
+  def splitterPsplitRespectsRequestedSizes(): Unit = {
+    ScopeHandle.withScope { scope =>
+      val scoped = ScopedParVector.fromVector(scope, Vector(1, 2, 3, 4, 5, 6))
+
+      val parts = scoped.splitter.psplit(2, 3, 10, 1)
+      val collected = parts.map(_.toList).toList
+
+      assertEquals(List(1, 2), collected(0))
+      assertEquals(List(3, 4, 5), collected(1))
+      assertEquals(List(6), collected(2))
+      assertEquals(Nil, collected(3))
+      assertEquals(List(1, 2, 3, 4, 5, 6), collected.flatten)
+    }
+  }
 }
