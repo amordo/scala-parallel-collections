@@ -85,4 +85,18 @@ class ZoneParVectorTest {
     assertEquals(1, pv(0))
     assertEquals(3, pv(2))
   }
+
+  @Test
+  def `complex type with case class`: Unit = Zone.acquire { implicit zone =>
+    case class Person(name: String, age: Int)
+    val pv = ZoneParVector(
+      Person("Alice", 30),
+      Person("Bob", 25),
+      Person("Charlie", 35)
+    )
+    assertEquals(3, pv.length)
+    assertEquals("Alice", pv(0).name)
+    assertEquals(25, pv(1).age)
+    assertEquals("Charlie", pv(2).name)
+  }
 }
