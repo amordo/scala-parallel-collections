@@ -15,8 +15,7 @@ package collection
 package parallel.immutable
 
 import scala.scalanative.unsafe._
-import scala.collection.parallel.{Combiner, IterableSplitter}
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.parallel.{Combiner, IterableSplitter, ZoneChunkBuffer}
 
 /** Immutable parallel hash map backed by Zone-allocated off-heap memory.
  *
@@ -159,47 +158,71 @@ object ZoneParHashMap {
 
 private[immutable] class ZoneParHashMapCombiner[K: Tag, V: Tag](implicit zone: Zone)
 extends Combiner[(K, V), ZoneParHashMap[K, V]] {
-  private var sz = 0
-  private val buffers = new ArrayBuffer[ArrayBuffer[(K, V)]] += new ArrayBuffer[(K, V)]
+  private val keyBuffer = new ZoneChunkBuffer[K](ZoneChunkBuffer.DefaultChunkSize)
+  private val valueBuffer = new ZoneChunkBuffer[V](ZoneChunkBuffer.DefaultChunkSize)
 
-  def size: Int = sz
+  def size: Int = keyBuffer.size
 
   def addOne(elem: (K, V)): this.type = {
-    buffers.last += elem
-    sz += 1
+    keyBuffer.addOne(elem._1)
+    valueBuffer.addOne(elem._2)
     this
   }
 
   def clear(): Unit = {
-    buffers.clear()
-    buffers += new ArrayBuffer[(K, V)]
-    sz = 0
+    keyBuffer.clear()
+    valueBuffer.clear()
   }
 
   def result(): ZoneParHashMap[K, V] = {
-    // Deduplicate: last occurrence of a key wins
-    val deduped = new scala.collection.mutable.LinkedHashMap[K, V]
-    for (buf <- buffers; (k, v) <- buf) deduped(k) = v
-    val dedupedSize = deduped.size
-    val ks = alloc[K](math.max(dedupedSize, 1))
-    val vs = alloc[V](math.max(dedupedSize, 1))
+    val total = keyBuffer.size
+    val ks = alloc[K](math.max(total, 1))
+    val vs = alloc[V](math.max(total, 1))
+    val tableCapacity = nextPowerOf2(math.max(total * 2, 16))
+    val table = alloc[Int](tableCapacity)
+    val mask = tableCapacity - 1
+    var unique = 0
     var i = 0
-    for ((k, v) <- deduped) {
-      ks(i) = k
-      vs(i) = v
+    while (i < total) {
+      val k = keyBuffer.at(i)
+      val v = valueBuffer.at(i)
+      var pos = (k.hashCode() & 0x7fffffff) & mask
+      var entry = table(pos)
+      var found = false
+      while (entry != 0 && !found) {
+        val idx = entry - 1
+        if (ks(idx) == k) {
+          vs(idx) = v
+          found = true
+        } else {
+          pos = (pos + 1) & mask
+          entry = table(pos)
+        }
+      }
+      if (!found) {
+        ks(unique) = k
+        vs(unique) = v
+        table(pos) = unique + 1
+        unique += 1
+      }
       i += 1
     }
-    val (table, mask) = ZoneParHashMap.buildTable(ks, dedupedSize)
-    new ZoneParHashMap(ks, vs, table, mask, dedupedSize)
+    new ZoneParHashMap(ks, vs, table, mask, unique)
   }
 
   def combine[U <: (K, V), NewTo >: ZoneParHashMap[K, V]](other: Combiner[U, NewTo]): Combiner[U, NewTo] = {
     if (other eq this) this
     else {
       val that = other.asInstanceOf[ZoneParHashMapCombiner[K, V]]
-      sz += that.sz
-      buffers ++= that.buffers
+      keyBuffer.appendBuffer(that.keyBuffer)
+      valueBuffer.appendBuffer(that.valueBuffer)
       this
     }
+  }
+
+  private def nextPowerOf2(n: Int): Int = {
+    var v = math.max(n, 16) - 1
+    v |= v >> 1; v |= v >> 2; v |= v >> 4; v |= v >> 8; v |= v >> 16
+    v + 1
   }
 }

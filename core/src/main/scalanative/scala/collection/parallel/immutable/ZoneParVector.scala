@@ -15,7 +15,7 @@ package collection
 package parallel.immutable
 
 import scala.scalanative.unsafe._
-import scala.collection.parallel.{Combiner, SeqSplitter}
+import scala.collection.parallel.{Combiner, SeqSplitter, ZoneChunkBuffer}
 import scala.collection.mutable.ArrayBuffer
 
 /** Immutable parallel vector backed by Zone-allocated off-heap memory.
@@ -160,39 +160,28 @@ object ZoneParVector {
 
 private[immutable] class ZoneParVectorCombiner[T: Tag](implicit zone: Zone)
 extends Combiner[T, ZoneParVector[T]] {
-  private var sz = 0
-  private val buffers = new ArrayBuffer[ArrayBuffer[T]] += new ArrayBuffer[T]
+  private val buffer = new ZoneChunkBuffer[T](ZoneChunkBuffer.DefaultChunkSize)
 
-  def size: Int = sz
+  def size: Int = buffer.size
 
   def addOne(elem: T): this.type = {
-    buffers.last += elem
-    sz += 1
+    buffer.addOne(elem)
     this
   }
 
-  def clear(): Unit = {
-    buffers.clear()
-    buffers += new ArrayBuffer[T]
-    sz = 0
-  }
+  def clear(): Unit = buffer.clear()
 
   def result(): ZoneParVector[T] = {
-    val data = alloc[T](sz)
-    var i = 0
-    for (buf <- buffers; elem <- buf) {
-      data(i) = elem
-      i += 1
-    }
-    new ZoneParVector(data, sz)
+    val data = alloc[T](buffer.size)
+    buffer.copyTo(data, 0)
+    new ZoneParVector(data, buffer.size)
   }
 
   def combine[U <: T, NewTo >: ZoneParVector[T]](other: Combiner[U, NewTo]): Combiner[U, NewTo] = {
     if (other eq this) this
     else {
       val that = other.asInstanceOf[ZoneParVectorCombiner[T]]
-      sz += that.sz
-      buffers ++= that.buffers
+      buffer.appendBuffer(that.buffer)
       this
     }
   }

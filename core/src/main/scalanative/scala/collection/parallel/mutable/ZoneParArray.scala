@@ -15,7 +15,7 @@ package collection
 package parallel.mutable
 
 import scala.scalanative.unsafe._
-import scala.collection.parallel.{Combiner, SeqSplitter}
+import scala.collection.parallel.{Combiner, SeqSplitter, ZoneChunkBuffer}
 import scala.collection.mutable.ArrayBuffer
 
 /** Mutable parallel array backed by Zone-allocated off-heap memory.
@@ -163,39 +163,28 @@ object ZoneParArray {
 
 private[mutable] class ZoneParArrayCombiner[T: Tag](implicit zone: Zone)
 extends Combiner[T, ZoneParArray[T]] {
-  private var sz = 0
-  private val buffers = new ArrayBuffer[ArrayBuffer[T]] += new ArrayBuffer[T]
+  private val buffer = new ZoneChunkBuffer[T](ZoneChunkBuffer.DefaultChunkSize)
 
-  def size: Int = sz
+  def size: Int = buffer.size
 
   def addOne(elem: T): this.type = {
-    buffers.last += elem
-    sz += 1
+    buffer.addOne(elem)
     this
   }
 
-  def clear(): Unit = {
-    buffers.clear()
-    buffers += new ArrayBuffer[T]
-    sz = 0
-  }
+  def clear(): Unit = buffer.clear()
 
   def result(): ZoneParArray[T] = {
-    val data = alloc[T](math.max(sz, 1))
-    var i = 0
-    for (buf <- buffers; elem <- buf) {
-      data(i) = elem
-      i += 1
-    }
-    new ZoneParArray(data, sz)
+    val data = alloc[T](math.max(buffer.size, 1))
+    buffer.copyTo(data, 0)
+    new ZoneParArray(data, buffer.size)
   }
 
   def combine[U <: T, NewTo >: ZoneParArray[T]](other: Combiner[U, NewTo]): Combiner[U, NewTo] = {
     if (other eq this) this
     else {
       val that = other.asInstanceOf[ZoneParArrayCombiner[T]]
-      sz += that.sz
-      buffers ++= that.buffers
+      buffer.appendBuffer(that.buffer)
       this
     }
   }

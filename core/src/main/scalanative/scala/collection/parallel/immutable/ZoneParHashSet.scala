@@ -15,8 +15,7 @@ package collection
 package parallel.immutable
 
 import scala.scalanative.unsafe._
-import scala.collection.parallel.{Combiner, IterableSplitter}
-import scala.collection.mutable.ArrayBuffer
+import scala.collection.parallel.{Combiner, IterableSplitter, ZoneChunkBuffer}
 
 /** Immutable parallel hash set backed by Zone-allocated off-heap memory.
  *
@@ -152,45 +151,59 @@ object ZoneParHashSet {
 
 private[immutable] class ZoneParHashSetCombiner[T: Tag](implicit zone: Zone)
 extends Combiner[T, ZoneParHashSet[T]] {
-  private var sz = 0
-  private val buffers = new ArrayBuffer[ArrayBuffer[T]] += new ArrayBuffer[T]
+  private val buffer = new ZoneChunkBuffer[T](ZoneChunkBuffer.DefaultChunkSize)
 
-  def size: Int = sz
+  def size: Int = buffer.size
 
   def addOne(elem: T): this.type = {
-    buffers.last += elem
-    sz += 1
+    buffer.addOne(elem)
     this
   }
 
-  def clear(): Unit = {
-    buffers.clear()
-    buffers += new ArrayBuffer[T]
-    sz = 0
-  }
+  def clear(): Unit = buffer.clear()
 
   def result(): ZoneParHashSet[T] = {
-    // Deduplicate
-    val seen = new scala.collection.mutable.LinkedHashSet[T]
-    for (buf <- buffers; elem <- buf) seen += elem
-    val dedupedSize = seen.size
-    val data = alloc[T](math.max(dedupedSize, 1))
+    val total = buffer.size
+    val data = alloc[T](math.max(total, 1))
+    val tableCapacity = nextPowerOf2(math.max(total * 2, 16))
+    val table = alloc[Int](tableCapacity)
+    val mask = tableCapacity - 1
+    var unique = 0
     var i = 0
-    for (e <- seen) {
-      data(i) = e
+    while (i < total) {
+      val elem = buffer.at(i)
+      var pos = (elem.hashCode() & 0x7fffffff) & mask
+      var entry = table(pos)
+      var found = false
+      while (entry != 0 && !found) {
+        if (data(entry - 1) == elem) found = true
+        else {
+          pos = (pos + 1) & mask
+          entry = table(pos)
+        }
+      }
+      if (!found) {
+        data(unique) = elem
+        table(pos) = unique + 1
+        unique += 1
+      }
       i += 1
     }
-    val (table, mask) = ZoneParHashSet.buildTable(data, dedupedSize)
-    new ZoneParHashSet(data, table, mask, dedupedSize)
+    new ZoneParHashSet(data, table, mask, unique)
   }
 
   def combine[U <: T, NewTo >: ZoneParHashSet[T]](other: Combiner[U, NewTo]): Combiner[U, NewTo] = {
     if (other eq this) this
     else {
       val that = other.asInstanceOf[ZoneParHashSetCombiner[T]]
-      sz += that.sz
-      buffers ++= that.buffers
+      buffer.appendBuffer(that.buffer)
       this
     }
+  }
+
+  private def nextPowerOf2(n: Int): Int = {
+    var v = math.max(n, 16) - 1
+    v |= v >> 1; v |= v >> 2; v |= v >> 4; v |= v >> 8; v |= v >> 16
+    v + 1
   }
 }
