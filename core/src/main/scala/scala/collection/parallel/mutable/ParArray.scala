@@ -27,6 +27,7 @@ import scala.collection.parallel.CHECK_RATE
 import scala.collection.mutable.ArraySeq
 import scala.collection.mutable.Builder
 import scala.reflect.ClassTag
+import scala.scalanative.memory.SafeZone
 
 /** Parallel sequence holding elements in a linear array.
  *
@@ -430,6 +431,7 @@ self =>
     }
 
     override def filter2combiner[U >: T, This](pred: T => Boolean, cb: Combiner[U, This]) = {
+      cb.sizeHint(remaining)
       filter2combiner_quick(pred, cb, arr, until, i)
       i = until
       cb
@@ -579,6 +581,13 @@ self =>
   }
 
   /* operations */
+
+  override def filter(pred: T => Boolean): ParArray[T] = {
+    SafeZone { zone ?=>
+      val factory = combinerFactory(() => ResizableParArrayCombiner.zoned[T](zone))
+      tasksupport.executeAndWaitResult(new Filter(pred, factory, splitter)).resultWithTaskSupport
+    }
+  }
 
   override def map[S](f: T => S) = {
     // reserve an array

@@ -67,6 +67,7 @@ lazy val core = projectMatrix.in(file("core"))
     jvmSettings,
   )
   .nativePlatform(matrixScalaVersions, settings = testNativeSettings ++ Seq(
+    Compile / scalacOptions += "-experimental",
     versionPolicyPreviousArtifacts := Nil, // TODO: not yet published
     mimaPreviousArtifacts := Set.empty
   ))
