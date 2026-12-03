@@ -23,6 +23,8 @@ package object mutable {
 }
 
 package mutable {
+  import scala.scalanative.memory.SafeZone
+
   /* classes and traits */
   private[mutable] trait SizeMapUtils {
 
@@ -66,6 +68,17 @@ package mutable {
     override def sizeHint(len: Int) = {
       if (len > size && len >= 1) {
         val newarray = new Array[AnyRef](len)
+        Array.copy(array, 0, newarray, 0, size0)
+        array = newarray
+      }
+    }
+  }
+
+  private[mutable] class ZonedExposedArrayBuffer[T](zone: SafeZone)
+    extends ExposedArrayBuffer[T] {
+    override def sizeHint(len: Int) = {
+      if (len > size && len >= 1) {
+        val newarray = zone alloc new Array[AnyRef](len)
         Array.copy(array, 0, newarray, 0, size0)
         array = newarray
       }

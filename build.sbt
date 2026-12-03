@@ -1,4 +1,4 @@
-val scalaVersions =  Seq("2.13.15", "3.3.4")
+val scalaVersions = Seq("3.9.0", "2.13.15", "3.3.4")
 val defaultScalaVersion = scalaVersions.head
 
 // When defining JVM / Scala Native matrix we don't want duplicated projects for Scala 2/3
@@ -39,6 +39,7 @@ lazy val core = projectMatrix.in(file("core"))
   )
   .jvmPlatform(matrixScalaVersions)
   .nativePlatform(matrixScalaVersions, settings = testNativeSettings ++ Seq(
+    Compile / scalacOptions += "-experimental",
     versionPolicyPreviousArtifacts := Nil, // TODO: not yet published
     mimaPreviousArtifacts := Set.empty
   ))

@@ -16,16 +16,19 @@ package collection.parallel.mutable
 import scala.collection.mutable.ArraySeq
 import scala.collection.mutable.ArrayBuffer
 import scala.collection.parallel.Task
+import scala.scalanative.memory.SafeZone
 
 /** An array combiner that uses a chain of arraybuffers to store elements. */
 trait ResizableParArrayCombiner[T] extends LazyCombiner[T, ParArray[T], ExposedArrayBuffer[T]] {
+
+  protected def mustCopyResult = false
 
   override def sizeHint(sz: Int) = if (chain.length == 1) chain(0).sizeHint(sz)
 
   // public method with private[mutable] type ExposedArrayBuffer in parameter type; cannot be overridden.
   final def newLazyCombiner(c: ArrayBuffer[ExposedArrayBuffer[T]]) = ResizableParArrayCombiner(c)
 
-  def allocateAndCopy = if (chain.size > 1) {
+  def allocateAndCopy = if (chain.size > 1 || mustCopyResult) {
     val array = new Array[Any](size)
     val arrayseq = ArraySeq.make(array).asInstanceOf[ArraySeq[T]]
 
@@ -83,9 +86,21 @@ trait ResizableParArrayCombiner[T] extends LazyCombiner[T, ParArray[T], ExposedA
 }
 
 object ResizableParArrayCombiner {
+  private class ZonedCombiner[T](val chain: ArrayBuffer[ExposedArrayBuffer[T]])
+      extends ResizableParArrayCombiner[T] {
+    override protected def mustCopyResult = true
+  }
+
   def apply[T](c: ArrayBuffer[ExposedArrayBuffer[T]]): ResizableParArrayCombiner[T] = {
     class ResizableParArrayCombinerC[A](val chain: ArrayBuffer[ExposedArrayBuffer[A]]) extends ResizableParArrayCombiner[A] // was: with EnvironmentPassingCombiner[T, ParArray[T]]
     new ResizableParArrayCombinerC[T](c)
   }
   def apply[T](): ResizableParArrayCombiner[T] = apply(new ArrayBuffer[ExposedArrayBuffer[T]] += new ExposedArrayBuffer[T])
+
+  def zoned[T](zone: SafeZone): ResizableParArrayCombiner[T] = {
+    val buffer = zone alloc new ZonedExposedArrayBuffer[T](zone)
+    val buffers = zone alloc new ArrayBuffer[ExposedArrayBuffer[T]]
+    buffers += buffer
+    zone alloc new ZonedCombiner[T](buffers)
+  }
 }
