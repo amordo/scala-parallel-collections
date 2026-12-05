@@ -405,6 +405,7 @@ self =>
 
     override def collect2combiner[S, That](pf: PartialFunction[T, S], cb: Combiner[S, That]): Combiner[S, That] = {
       //val cb = pbf(self.repr)
+      cb.sizeHint(remaining)
       collect2combiner_quick(pf, arr, cb, until, i)
       i = until
       cb
@@ -582,12 +583,19 @@ self =>
 
   /* operations */
 
-  override def filter(pred: T => Boolean): ParArray[T] = {
+  def filterZone(pred: T => Boolean): ParArray[T] = {
     SafeZone { zone ?=>
       val factory = combinerFactory(() => ResizableParArrayCombiner.zoned[T](zone))
       tasksupport.executeAndWaitResult(new Filter(pred, factory, splitter)).resultWithTaskSupport
     }
   }
+
+  // override def collect[S](pf: PartialFunction[T, S]): ParArray[S] = {
+  //   SafeZone { zone ?=>
+  //     val factory = combinerFactory(() => ResizableParArrayCombiner.zoned[S](zone))
+  //     tasksupport.executeAndWaitResult(new Collect[S, ParArray[S]](pf, factory, splitter)).resultWithTaskSupport
+  //   }
+  // }
 
   override def map[S](f: T => S) = {
     // reserve an array

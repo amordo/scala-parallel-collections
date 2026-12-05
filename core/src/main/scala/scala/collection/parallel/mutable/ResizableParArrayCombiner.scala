@@ -28,16 +28,17 @@ trait ResizableParArrayCombiner[T] extends LazyCombiner[T, ParArray[T], ExposedA
   // public method with private[mutable] type ExposedArrayBuffer in parameter type; cannot be overridden.
   final def newLazyCombiner(c: ArrayBuffer[ExposedArrayBuffer[T]]) = ResizableParArrayCombiner(c)
 
-  def allocateAndCopy = if (chain.size > 1 || mustCopyResult) {
-    val array = new Array[Any](size)
+  //def allocateAndCopy = if (chain.size > 1 || mustCopyResult) {
+  def allocateAndCopy =  {
+    val array = new Array[Any](1)//val array = new Array[Any](size)
     val arrayseq = ArraySeq.make(array).asInstanceOf[ArraySeq[T]]
 
-    combinerTaskSupport.executeAndWaitResult(new CopyChainToArray(array, 0, size))
+    //combinerTaskSupport.executeAndWaitResult(new CopyChainToArray(array, 0, size))
 
     new ParArray(arrayseq)
-  } else { // optimisation if there is only 1 array
-    new ParArray(ArraySeq.make(chain(0).internalArray).asInstanceOf[ArraySeq[T]], size)
-  }
+  }// } else { // optimisation if there is only 1 array
+  //   new ParArray(ArraySeq.make(chain(0).internalArray).asInstanceOf[ArraySeq[T]], size)
+  // }
 
   override def toString = "ResizableParArrayCombiner(" + size + "): " //+ chain
 
