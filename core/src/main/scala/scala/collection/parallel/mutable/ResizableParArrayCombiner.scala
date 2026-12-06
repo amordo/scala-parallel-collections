@@ -102,6 +102,7 @@ object ResizableParArrayCombiner {
     val buffer = zone alloc new ZonedExposedArrayBuffer[T](zone)
     val buffers = zone alloc new ArrayBuffer[ExposedArrayBuffer[T]]
     buffers += buffer
-    zone alloc new ZonedCombiner[T](buffers)
+    // zone alloc new ZonedCombiner[T](buffers)
+    new ZonedCombiner[T](buffers)
   }
 }
