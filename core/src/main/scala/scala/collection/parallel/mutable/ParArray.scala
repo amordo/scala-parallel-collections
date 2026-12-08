@@ -582,12 +582,44 @@ self =>
 
   /* operations */
 
-  override def filter(pred: T => Boolean): ParArray[T] = {
+  def filterZone(pred: T => Boolean): ParArray[T] = {
     SafeZone { zone ?=>
       val factory = combinerFactory(() => ResizableParArrayCombiner.zoned[T](zone))
       tasksupport.executeAndWaitResult(new Filter(pred, factory, splitter)).resultWithTaskSupport
     }
   }
+
+  /** Filters with one `SafeZone` shared by all tasks of the operation: every leaf keeps its survivors in
+   *  a zone buffer, and the buffers are copied in parallel into the heap result before the zone closes.
+   */
+  def filterZone2(pred: T => Boolean): ParArray[T] =
+    SafeZone { zone ?=>
+      val head = tasksupport.executeAndWaitResult(new ParArrayFilterZone2(pred, zone, 0, length))
+
+      var count = 0
+      var c = head
+      while (c ne null) {
+        count += 1
+        c = c.next
+      }
+      val chunks = new Array[ParArray.ZoneChunk](count)
+      val offsets = new Array[Int](count)
+      var total = 0
+      var k = 0
+      c = head
+      while (c ne null) {
+        chunks(k) = c
+        offsets(k) = total
+        total += c.size
+        k += 1
+        c = c.next
+      }
+
+      val targetarr = new Array[Any](total)
+      if (count > 0)
+        tasksupport.executeAndWaitResult(new ParArrayCopyZoneChunks(chunks, offsets, targetarr, 0, count))
+      new ParArray[T](ArraySeq.make(targetarr).asInstanceOf[ArraySeq[T]])
+    }
 
   override def map[S](f: T => S) = {
     // reserve an array
@@ -677,6 +709,61 @@ self =>
     def shouldSplitFurther = howmany > scala.collection.parallel.thresholdFromSize(length, tasksupport.parallelismLevel)
   }
 
+  /** Result is the zone-resident list of non-empty survivor chunks in source order. */
+  class ParArrayFilterZone2(pred: T => Boolean, zone: SafeZone, offset: Int, howmany: Int)
+  extends Task[ParArray.ZoneChunk, ParArrayFilterZone2] {
+    var result: ParArray.ZoneChunk = null
+
+    def leaf(prev: Option[ParArray.ZoneChunk]) = {
+      val sarr = array
+      val buff = zone alloc new Array[AnyRef](howmany)
+      var count = 0
+      var i = offset
+      val until = offset + howmany
+      while (i < until) {
+        val elem = sarr(i)
+        if (pred(elem.asInstanceOf[T])) {
+          buff(count) = elem.asInstanceOf[AnyRef]
+          count += 1
+        }
+        i += 1
+      }
+      if (count > 0) result = zone alloc new ParArray.ZoneChunk(buff, count)
+    }
+    def split = {
+      val fp = howmany / 2
+      List(new ParArrayFilterZone2(pred, zone, offset, fp), new ParArrayFilterZone2(pred, zone, offset + fp, howmany - fp))
+    }
+    // The tail isn't cached: the scheduler copies `result` between tasks without other fields.
+    override def merge(that: ParArrayFilterZone2) =
+      if (result eq null) result = that.result
+      else if (that.result ne null) {
+        var last = result
+        while (last.next ne null) last = last.next
+        last.next = that.result
+      }
+    def shouldSplitFurther = howmany > scala.collection.parallel.thresholdFromSize(length, tasksupport.parallelismLevel)
+  }
+
+  class ParArrayCopyZoneChunks(chunks: Array[ParArray.ZoneChunk], offsets: Array[Int], targetarr: Array[Any], from: Int, until: Int)
+  extends Task[Unit, ParArrayCopyZoneChunks] {
+    var result = ()
+
+    def leaf(prev: Option[Unit]) = {
+      var k = from
+      while (k < until) {
+        val chunk = chunks(k)
+        System.arraycopy(chunk.buff, 0, targetarr, offsets(k), chunk.size)
+        k += 1
+      }
+    }
+    def split = {
+      val mid = from + (until - from) / 2
+      List(new ParArrayCopyZoneChunks(chunks, offsets, targetarr, from, mid), new ParArrayCopyZoneChunks(chunks, offsets, targetarr, mid, until))
+    }
+    def shouldSplitFurther = until - from > 1
+  }
+
   /* serialization */
 
   private def writeObject(out: java.io.ObjectOutputStream): Unit = {
@@ -698,6 +785,10 @@ self =>
  *  @define coll parallel array
  */
 object ParArray extends ParFactory[ParArray] {
+  private[mutable] final class ZoneChunk(val buff: Array[AnyRef], val size: Int) {
+    var next: ZoneChunk = null
+  }
+
   implicit def canBuildFrom[S, T]: CanCombineFrom[ParArray[S], T, ParArray[T]] = new GenericCanCombineFrom[S, T]
   def newBuilder[T]: Combiner[T, ParArray[T]] = newCombiner
   def newCombiner[T]: Combiner[T, ParArray[T]] = ParArrayCombiner[T]()
